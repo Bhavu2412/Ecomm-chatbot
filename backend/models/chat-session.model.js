@@ -13,6 +13,7 @@ const chatSessionSchema = new mongoose.Schema(
 		user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
 		title: { type: String, default: 'New conversation', trim: true, maxlength: 100 },
 		messages: { type: [chatMessageSchema], default: [] },
+		summary: { type: String, default: '', trim: true, maxlength: 2500 },
 	},
 	{ timestamps: true }
 );

@@ -215,6 +215,7 @@ async function streamChatResponse(
   sessionId: string | null,
   signal: AbortSignal,
   onToken: (token: string) => void,
+  onNavigate?: (path: '/products' | '/profile') => void,
 ): Promise<void> {
   const headers = new Headers({ 'Content-Type': 'application/json' })
   if (token) headers.set('Authorization', `Bearer ${token}`)
@@ -245,6 +246,7 @@ async function streamChatResponse(
   function consumeEvent(event: string) {
     const lines = event.split(/\r?\n/)
     const isError = lines.some((line) => line === 'event: error')
+    const isNavigate = lines.some((line) => line === 'event: navigate')
     const data = lines
       .filter((line) => line.startsWith('data:'))
       .map((line) => line.slice(5).replace(/^ /, ''))
@@ -264,6 +266,12 @@ async function streamChatResponse(
         ? payload.error
         : 'The chat service encountered an error.'
       throw new Error(error)
+    }
+
+    if (isNavigate && typeof payload === 'object' && payload !== null && 'path' in payload) {
+      const path = payload.path
+      if (path === '/products' || path === '/profile') onNavigate?.(path)
+      return
     }
 
     const token = typeof payload === 'string' ? payload : ''
@@ -758,6 +766,8 @@ function App() {
         setChatMessages((messages) => messages.map((message, index) => (
           index === assistantIndex ? { ...message, text: message.text + chunk } : message
         )))
+      }, (path) => {
+        navigate(path === '/products' ? 'products' : 'profile')
       })
     } catch (error) {
       if (request.signal.aborted) return

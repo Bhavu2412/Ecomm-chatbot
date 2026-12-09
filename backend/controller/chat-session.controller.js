@@ -44,7 +44,7 @@ async function getSession(req, res, next) {
 		const session = await ChatSession.findOne({
 			_id: req.params.sessionId,
 			user: req.user._id,
-		}).select('title messages updatedAt');
+		}).select('title messages summary updatedAt');
 		if (!session) return res.status(404).json({ error: 'Chat session not found' });
 		res.json(session);
 	} catch (error) {

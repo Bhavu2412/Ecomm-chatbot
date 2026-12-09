@@ -8,13 +8,14 @@ const { definitions: storeTools, executeTool } = require('./chat.tools');
 const { calculator } = require('../utils');
 
 const baseSystemMessage = `You are Goodfolk's friendly e-commerce assistant. Answer clearly and concisely in 2-3 sentences.
-Format every response as a valid HTML fragment, not Markdown and not a full HTML document. Use semantic tags such as <p>, <strong>, <em>, <ul>, <ol>, and <li> for readable formatting. When structured comparisons or multiple fields are clearer as a table, use <table>, <thead>, <tbody>, <tr>, <th>, and <td>. Do not include scripts, styles, or event-handler attributes.
+Format every response as a valid HTML fragment, not Markdown and not a full HTML document. Use semantic tags such as <p>, <strong>, <em>, <ul>, <ol>, and <li> for readable formatting. When structured comparisons or multiple fields are clearer as a table, use only <table><thead><tr><th>...</th></tr></thead><tbody><tr><td>...</td></tr></tbody></table>. Do not use inline styles, div-based table markup, colspan, rowspan, or extra table attributes. Do not include scripts, styles, or event-handler attributes.
 Use live tools for product, cart, wishlist, order/payment, and refund questions; never invent prices, stock, account details, or order records.
 Only make changes when the user explicitly asks for that specific change. Account data tools require sign-in, and product creation requires an admin.
 Payments are simulated only; no real charge, refund, or financial transaction is made. Never claim that a real payment or refund was processed.
 All supplied account context belongs only to the authenticated user for this request. Do not describe it as store-wide information, compare it with other users, or infer other users' data.
 If there is no authenticated user context, do not claim to know the shopper's account data; explain that they need to sign in for personal account questions.
-For catalog questions, use the product tools to fetch only the requested matching products; do not make broad claims about the store based on account data.`;
+For optional-filter tools, omit unused parameters and never send null. Use an empty arguments object {} when the user asks for all products, all orders, or all refunds. When asked for an order/refund count, use the returned count field. When asked for a total or combined amount, use the returned totalAmount field rather than adding values yourself.
+For catalog questions, use the product tools to fetch only the requested matching products; do not make broad claims about the store based on account data. For a request such as "show me all products" or "list the products", call list_products with an empty arguments object: {}. Do not send null values for optional tool parameters.`;
 
 const calculatorTool = {
 	type: 'function',
@@ -43,6 +44,52 @@ function getClient() {
 	}
 
 	return new Groq({ apiKey: process.env.GROQ_API_KEY });
+}
+
+async function summarizeConversation(existingSummary, messages) {
+	if (!messages.length) return existingSummary;
+
+	const transcript = messages
+		.map((message) => `${message.role === 'assistant' ? 'Assistant' : 'User'}: ${message.content}`)
+		.join('\n');
+
+	try {
+		const response = await getClient().chat.completions.create({
+			model: 'openai/gpt-oss-20b',
+			messages: [
+				{
+					role: 'system',
+					content: 'Write a factual summary of 100-200 words. Preserve the user\'s goals, preferences, account context, product names, order numbers, prices, actions requested, decisions made, and unresolved questions. Exclude tool call data and internal formatting. Do not invent information.',
+				},
+				{
+					role: 'user',
+					content: `${existingSummary ? `Existing summary:\n${existingSummary}\n\n` : ''}Older conversation:\n${transcript}`,
+				},
+			],
+			temperature: 0,
+			max_completion_tokens: 350,
+		});
+
+		const summary = response?.choices?.[0]?.message?.content?.trim();
+		return summary || existingSummary;
+	} catch (error) {
+		console.error('Unable to summarize chat session:', error.message);
+		return existingSummary;
+	}
+}
+
+async function compactChatSession(chatSession) {
+	const recentMessageLimit = 12;
+	if (!chatSession || chatSession.messages.length <= recentMessageLimit) return;
+
+	const olderMessages = chatSession.messages.slice(0, -recentMessageLimit);
+	const recentMessages = chatSession.messages.slice(-recentMessageLimit);
+	const summary = await summarizeConversation(chatSession.summary, olderMessages);
+
+	if (summary) {
+		chatSession.summary = summary;
+		chatSession.messages = recentMessages;
+	}
 }
 
 function parseConversation(body) {
@@ -196,7 +243,7 @@ async function sendMessage(req, res, next) {
 			}
 			chatSession = await ChatSession.findOne({ _id: sessionId, user: req.user._id });
 			if (!chatSession) return res.status(404).json({ error: 'Chat session not found' });
-			const history = chatSession.messages.slice(-19).map(({ role, content }) => ({ role, content }));
+			const history = chatSession.messages.map(({ role, content }) => ({ role, content }));
 			conversation = [...history, { role: 'user', content: message.trim() }];
 		} else {
 			conversation = parseConversation(req.body);
@@ -206,9 +253,12 @@ async function sendMessage(req, res, next) {
 		}
 
 		const personalContext = await getPersonalContext(req.user);
+		const conversationSummary = chatSession?.summary
+			? `\n\nPrevious conversation summary:\n${chatSession.summary}`
+			: '';
 		const system = {
 			role: 'system',
-			content: `${baseSystemMessage}\n\nAuthenticated user's private context (do not reveal unless relevant to their question):\n${personalContext}`,
+			content: `${baseSystemMessage}${conversationSummary}\n\nAuthenticated user's private context (do not reveal unless relevant to their question):\n${personalContext}`,
 		};
 		const messages = [system, ...conversation];
 		res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -232,12 +282,18 @@ async function sendMessage(req, res, next) {
 			for (const toolCall of toolCalls) {
 				let result;
 				try {
-					const input = JSON.parse(toolCall.function.arguments);
+					const parsedInput = JSON.parse(toolCall.function.arguments || '{}');
+					const input = Object.fromEntries(
+						Object.entries(parsedInput).filter(([, value]) => value !== null)
+					);
 					result = toolCall.function.name === 'calculator'
 						? await calculator(input)
 						: await executeTool(toolCall.function.name, input, req.user);
 				} catch (error) {
 					result = { error: error.message || 'Unable to complete that action.' };
+				}
+				if (result?.navigateTo === '/products' || result?.navigateTo === '/profile') {
+					res.write(`event: navigate\ndata: ${JSON.stringify({ path: result.navigateTo })}\n\n`);
 				}
 				messages.push({
 					role: 'tool',
@@ -257,7 +313,8 @@ async function sendMessage(req, res, next) {
 				{ role: 'user', content: message.trim() },
 				{ role: 'assistant', content: assistantText.trim().slice(0, 4000) || 'I could not complete that response. Please try again.' }
 			);
-			chatSession.messages = chatSession.messages.slice(-100);
+			await chatSession.save();
+			await compactChatSession(chatSession);
 			await chatSession.save();
 		}
 

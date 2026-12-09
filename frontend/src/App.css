@@ -2358,8 +2358,8 @@
   z-index: 19;
   right: 25px;
   bottom: 85px;
-  width: min(355px, calc(100vw - 28px));
-  height: min(470px, calc(100vh - 120px));
+  width: min(440px, calc(100vw - 28px));
+  height: min(620px, calc(100vh - 120px));
   display: flex;
   flex-direction: column;
   border: 1px solid #e4dfd4;
@@ -2395,12 +2395,12 @@
 }
 
 .chat-window-head strong {
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .chat-window-head > div > span {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .chat-window-head .icon-button {
@@ -2482,7 +2482,7 @@
 
 .chat-transcript {
   flex: 1;
-  padding: 13px;
+  padding: 16px;
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -2490,12 +2490,12 @@
 }
 
 .chat-bubble {
-  max-width: 85%;
+  max-width: 88%;
   margin: 0;
-  padding: 10px 11px;
+  padding: 12px 14px;
   border-radius: 3px 12px 12px;
-  font-size: 9px;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.55;
   animation: rise-in .2s ease-out;
 }
 
@@ -2526,19 +2526,55 @@
   padding-left: 19px;
 }
 
+.chat-bubble {
+  min-width: 0;
+}
+
 .chat-bubble table {
+  display: block;
   width: 100%;
+  max-width: 100%;
   margin: 8px 0;
-  border-collapse: collapse;
+  overflow-x: auto;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: inherit;
+  table-layout: fixed;
+}
+
+.chat-bubble thead,
+.chat-bubble tbody,
+.chat-bubble tr {
+  width: 100%;
 }
 
 .chat-bubble th,
 .chat-bubble td {
+  min-width: 82px;
   padding: 5px 6px;
-  border: 1px solid #dcded4;
+  border-right: 1px solid #dcded4;
+  border-bottom: 1px solid #dcded4;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.chat-bubble th:first-child,
+.chat-bubble td:first-child {
+  min-width: 170px;
+  max-width: 220px;
+  position: sticky;
+  left: 0;
+  border-left: 1px solid #dcded4;
+  background: #f1f0e9;
+}
+
+.chat-bubble thead th {
+  border-top: 1px solid #dcded4;
+}
+
+.chat-bubble thead th:first-child {
+  background: #e7e9df;
 }
 
 .chat-bubble th {
@@ -2577,7 +2613,7 @@
   outline: 0;
   color: var(--ink);
   background: transparent;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .chat-input button {
@@ -3289,6 +3325,8 @@
   .chat-window {
     right: 12px;
     bottom: 72px;
+    width: calc(100vw - 24px);
+    height: min(560px, calc(100vh - 96px));
   }
 
   .art-table {

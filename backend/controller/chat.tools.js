@@ -26,7 +26,9 @@ function cleanSearch(value) {
 	return new RegExp(value.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 }
 
-async function listProducts({ query, category } = {}) {
+async function listProducts(input = {}) {
+	const query = input && typeof input === 'object' ? (input.query ?? undefined) : undefined;
+	const category = input && typeof input === 'object' ? (input.category ?? undefined) : undefined;
 	const filter = {};
 	const search = cleanSearch(query);
 	if (search) {
@@ -45,11 +47,16 @@ async function listProducts({ query, category } = {}) {
 		filter.category = categoryRecord._id;
 	}
 
-	return Product.find(filter)
+	const products = await Product.find(filter)
 		.populate('category', 'name slug')
 		.select('name slug description tags price stock category imageUrl')
 		.sort({ name: 1 })
 		.limit(20);
+
+	if (!search && !category) {
+		return { navigateTo: '/products', products };
+	}
+	return products;
 }
 
 async function getProduct({ product_id: productId }) {
@@ -126,7 +133,7 @@ async function manageWishlist(input, user) {
 
 async function listTransactions({ order_number: orderNumber } = {}, user) {
 	const signedInUser = requireUser(user);
-	if (orderNumber !== undefined && typeof orderNumber !== 'string') {
+	if (orderNumber !== undefined && orderNumber !== null && typeof orderNumber !== 'string') {
 		throw new Error('Order number must be text.');
 	}
 	const filter = { user: signedInUser._id };
@@ -139,20 +146,25 @@ async function listTransactions({ order_number: orderNumber } = {}, user) {
 		.sort({ createdAt: -1 })
 		.limit(20);
 
+	const transactions = orders.map((order) => ({
+		transactionId: order.orderNumber,
+		status: order.status,
+		paymentMethod: order.paymentMethod,
+		paymentStatus: order.paymentStatus,
+		amount: order.totalAmount,
+		createdAt: order.createdAt,
+		items: order.items.map((item) => ({
+			name: item.product?.name || 'Removed product',
+			quantity: item.quantity,
+		})),
+	}));
+
 	return {
 		note: 'These are demo order records. Payment is simulated; no real financial transaction occurred.',
-		transactions: orders.map((order) => ({
-			transactionId: order.orderNumber,
-			status: order.status,
-			paymentMethod: order.paymentMethod,
-			paymentStatus: order.paymentStatus,
-			amount: order.totalAmount,
-			createdAt: order.createdAt,
-			items: order.items.map((item) => ({
-				name: item.product?.name || 'Removed product',
-				quantity: item.quantity,
-			})),
-		})),
+		count: transactions.length,
+		totalAmount: transactions.reduce((total, order) => total + order.amount, 0),
+		...(!orderNumber ? { navigateTo: '/profile' } : {}),
+		transactions,
 	};
 }
 
@@ -180,7 +192,7 @@ async function getAccountDetails({ section }, user) {
 
 async function listRefunds({ refund_number: refundNumber } = {}, user) {
 	const signedInUser = requireUser(user);
-	if (refundNumber !== undefined && typeof refundNumber !== 'string') {
+	if (refundNumber !== undefined && refundNumber !== null && typeof refundNumber !== 'string') {
 		throw new Error('Refund number must be text.');
 	}
 	const filter = { user: signedInUser._id };
@@ -192,17 +204,21 @@ async function listRefunds({ refund_number: refundNumber } = {}, user) {
 		.select('refundNumber amount reason status demoOnly createdAt order')
 		.sort({ createdAt: -1 })
 		.limit(20);
+	const refundRecords = refunds.map((refund) => ({
+		refundNumber: refund.refundNumber,
+		orderNumber: refund.order?.orderNumber || null,
+		amount: refund.amount,
+		reason: refund.reason,
+		status: refund.status,
+		demoOnly: refund.demoOnly,
+		createdAt: refund.createdAt,
+	}));
+
 	return {
 		note: 'These are demo refund records only; no real refund has been issued.',
-		refunds: refunds.map((refund) => ({
-			refundNumber: refund.refundNumber,
-			orderNumber: refund.order?.orderNumber || null,
-			amount: refund.amount,
-			reason: refund.reason,
-			status: refund.status,
-			demoOnly: refund.demoOnly,
-			createdAt: refund.createdAt,
-		})),
+		count: refundRecords.length,
+		totalAmount: refundRecords.reduce((total, refund) => total + refund.amount, 0),
+		refunds: refundRecords,
 	};
 }
 
@@ -252,8 +268,8 @@ const definitions = [
 			parameters: {
 				type: 'object',
 				properties: {
-					query: { type: 'string', description: 'Optional words from a product name, description, or tag.' },
-					category: { type: 'string', description: 'Optional category name or slug.' },
+					query: { type: ['string', 'null'], description: 'Optional words from a product name, description, or tag. Use null when listing all products.' },
+					category: { type: ['string', 'null'], description: 'Optional category name or slug. Use null when no category is requested.' },
 				},
 			},
 		},
@@ -308,7 +324,7 @@ const definitions = [
 			description: 'Read the signed-in user demo order/payment records, optionally filtered by order number. These are not real financial transactions.',
 			parameters: {
 				type: 'object',
-				properties: { order_number: { type: 'string' } },
+				properties: { order_number: { type: ['string', 'null'], description: 'Optional order number. Use null or omit for all orders.' } },
 			},
 		},
 	},
@@ -320,7 +336,7 @@ const definitions = [
 			parameters: {
 				type: 'object',
 				properties: {
-					refund_number: { type: 'string', description: 'Optional refund number to look up.' },
+					refund_number: { type: ['string', 'null'], description: 'Optional refund number to look up. Use null or omit for all refunds.' },
 				},
 			},
 		},
