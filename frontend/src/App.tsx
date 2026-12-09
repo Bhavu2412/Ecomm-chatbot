@@ -1,4 +1,4 @@
-import { createElement, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { createElement, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowDownUp,
@@ -336,6 +336,7 @@ function App() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [activeCategory, setActiveCategory] = useState('all')
   const [search, setSearch] = useState('')
+  const deferredSearch = useDeferredValue(search)
   const [sortOrder, setSortOrder] = useState('featured')
   const [loginError, setLoginError] = useState('')
   const [notice, setNotice] = useState('')
@@ -404,7 +405,9 @@ function App() {
     queryClient.removeQueries({
       predicate: (query) => {
         const [key, queryToken] = query.queryKey
-        return typeof key === 'string' && key.startsWith('account-') && queryToken !== token
+        return typeof key === 'string'
+        && (key.startsWith('account-') || key === 'recommend-history')
+        && queryToken !== token
       },
     })
     chatRequest.current?.abort()
@@ -418,7 +421,7 @@ function App() {
       {
         role: 'assistant',
         text: token
-          ? 'You’re signed in. I can help with your bag, wishlist, and recent demo orders.'
+          ? 'You’re signed in. I can use your order history and active session to make better recommendations.'
           : 'Hi there! Ask me about a product, your bag, wishlist, or your recent demo orders.',
       },
     ])
@@ -438,34 +441,50 @@ function App() {
   })
   const profileQuery = useQuery({
     queryKey: ['account-profile', token],
-    queryFn: () => apiRequest<User>('/profile', token),
+    queryFn: () => apiRequest<User>('/user/profile', token),
     enabled: Boolean(token),
     retry: false,
   })
   const cartQuery = useQuery({
     queryKey: ['account-cart', token],
-    queryFn: () => apiRequest<CartItem[]>('/cart', token),
+    queryFn: () => apiRequest<CartItem[]>('/user/cart', token),
     enabled: Boolean(token),
   })
   const wishlistQuery = useQuery({
     queryKey: ['account-wishlist', token],
-    queryFn: () => apiRequest<Product[]>('/wishlist', token),
+    queryFn: () => apiRequest<Product[]>('/user/wishlist', token),
     enabled: Boolean(token),
   })
   const addressesQuery = useQuery({
     queryKey: ['account-addresses', token],
-    queryFn: () => apiRequest<Address[]>('/addresses', token),
+    queryFn: () => apiRequest<Address[]>('/user/addresses', token),
     enabled: Boolean(token),
   })
   const ordersQuery = useQuery({
     queryKey: ['account-orders', token],
     queryFn: () => apiRequest<Order[]>('/orders', token),
-    enabled: Boolean(token) && page === 'profile',
+    enabled: Boolean(token) && (page === 'profile' || page === 'home'),
   })
   const refundsQuery = useQuery({
     queryKey: ['account-refunds', token],
-    queryFn: () => apiRequest<Refund[]>('/refunds', token),
+    queryFn: () => apiRequest<Refund[]>('/orders/refunds', token),
     enabled: Boolean(token) && page === 'profile',
+  })
+
+  const historyRecommendationsQuery = useQuery({
+    queryKey: ['recommend-history', token],
+    queryFn: () => apiRequest<{ status: boolean; data: Product[] }>('/recommendations/history?k=6', token),
+    enabled: Boolean(token) && page === 'home',
+  })
+
+  const normalizedDeferredSearch = deferredSearch.trim()
+  const searchRecommendationsQuery = useQuery({
+    queryKey: ['recommend-search', normalizedDeferredSearch],
+    queryFn: () => apiRequest<{ status: boolean; data: Product[] }>('/recommendations/search', null, {
+      method: 'POST',
+      body: JSON.stringify({ input: normalizedDeferredSearch, k: 20 }),
+    }),
+    enabled: page === 'products' && normalizedDeferredSearch.length >= 2,
   })
 
   useEffect(() => {
@@ -483,18 +502,34 @@ function App() {
   const wishlist = wishlistQuery.data ?? []
   const user = profileQuery.data
   const wishlistIds = useMemo(() => new Set(wishlist.map((product) => product._id)), [wishlist])
+
+  const relatedProductsQuery = useQuery({
+    queryKey: ['recommend-product', selectedProduct?._id],
+    queryFn: () => apiRequest<{ status: boolean; data: Product[] }>('/recommendations/product', null, {
+      method: 'POST',
+      body: JSON.stringify({ productId: selectedProduct?._id, k: 6 }),
+    }),
+    enabled: page === 'product-detail' && Boolean(selectedProduct?._id),
+  })
+  const relatedProducts = relatedProductsQuery.data?.data ?? []
+
   const filteredProducts = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase()
-    const filtered = products.filter((product) => {
+    const semanticResults = normalizedSearch.length >= 2
+      ? searchRecommendationsQuery.data?.data
+      : undefined
+    const useSemanticSearch = Boolean(semanticResults)
+    const baseProducts = semanticResults ?? products
+    const filtered = baseProducts.filter((product) => {
       const matchesCategory = activeCategory === 'all' || product.category?.slug === activeCategory
-      const matchesSearch = !normalizedSearch
-        || `${product.name} ${product.description} ${product.category?.name}`.toLowerCase().includes(normalizedSearch)
+      const matchesSearch = useSemanticSearch || !normalizedSearch
+        || `${product.name} ${product.description} ${product.tags?.join(' ')} ${product.category?.name}`.toLowerCase().includes(normalizedSearch)
       return matchesCategory && matchesSearch
     })
     if (sortOrder === 'price-low') return [...filtered].sort((a, b) => a.price - b.price)
     if (sortOrder === 'price-high') return [...filtered].sort((a, b) => b.price - a.price)
     return filtered
-  }, [activeCategory, products, search, sortOrder])
+  }, [activeCategory, products, search, searchRecommendationsQuery.data, sortOrder])
 
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0)
   const cartTotal = cart.reduce((total, item) => total + item.product.price * item.quantity, 0)
@@ -530,7 +565,7 @@ function App() {
     setLoginPending(true)
     const formData = new FormData(event.currentTarget)
     try {
-      const result = await apiRequest<LoginResponse>('/auth/login', null, {
+      const result = await apiRequest<LoginResponse>('/user/login', null, {
         method: 'POST',
         body: JSON.stringify({
           username: formData.get('username'),
@@ -550,6 +585,8 @@ function App() {
         queryClient.invalidateQueries({ queryKey: ['account-cart', result.token] }),
         queryClient.invalidateQueries({ queryKey: ['account-wishlist', result.token] }),
         queryClient.invalidateQueries({ queryKey: ['account-addresses', result.token] }),
+        queryClient.invalidateQueries({ queryKey: ['account-orders', result.token] }),
+        queryClient.invalidateQueries({ queryKey: ['recommend-history', result.token] }),
       ])
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : 'Unable to sign in.')
@@ -562,7 +599,7 @@ function App() {
     const activeToken = token || window.localStorage.getItem(tokenStorageKey)
     if (activeToken && activeToken !== 'undefined') {
       try {
-        await apiRequest('/auth/logout', activeToken, { method: 'POST' })
+        await apiRequest('/user/logout', activeToken, { method: 'POST' })
       } catch {
         setNotice('Could not confirm sign out with the server.')
       }
@@ -586,7 +623,7 @@ function App() {
     const activeToken = token || window.localStorage.getItem(tokenStorageKey)
     if (!activeToken || activeToken === 'undefined') return requireSignIn()
     try {
-      await apiRequest<CartItem[]>('/cart', activeToken, {
+      await apiRequest<CartItem[]>('/user/cart', activeToken, {
         method: 'PUT',
         body: JSON.stringify({ productId: product._id, quantity }),
       })
@@ -607,7 +644,7 @@ function App() {
     if (!activeToken || activeToken === 'undefined') return requireSignIn()
     const isSaved = wishlistIds.has(product._id)
     try {
-      await apiRequest<Product[]>(`/wishlist/${product._id}`, activeToken, { method: isSaved ? 'DELETE' : 'PUT' })
+      await apiRequest<Product[]>(`/user/wishlist/${product._id}`, activeToken, { method: isSaved ? 'DELETE' : 'PUT' })
       await queryClient.invalidateQueries({ queryKey: ['account-wishlist', activeToken] })
       setNotice(isSaved ? 'Removed from your wishlist.' : 'Saved to your wishlist.')
     } catch (error) {
@@ -626,7 +663,7 @@ function App() {
     const form = event.currentTarget
     const data = Object.fromEntries(new FormData(form).entries())
     try {
-      await apiRequest<Address[]>('/addresses', token, { method: 'POST', body: JSON.stringify(data) })
+      await apiRequest<Address[]>('/user/addresses', token, { method: 'POST', body: JSON.stringify(data) })
       form.reset()
       await queryClient.invalidateQueries({ queryKey: ['account-addresses', token] })
       setNotice('Your address has been saved.')
@@ -638,7 +675,7 @@ function App() {
   async function deleteAddress(addressId: string) {
     if (!token) return
     try {
-      await apiRequest<Address[]>(`/addresses/${addressId}`, token, { method: 'DELETE' })
+      await apiRequest<Address[]>(`/user/addresses/${addressId}`, token, { method: 'DELETE' })
       await queryClient.invalidateQueries({ queryKey: ['account-addresses', token] })
       setNotice('Address removed.')
     } catch (error) {
@@ -651,7 +688,7 @@ function App() {
     if (!token) return
     const data = Object.fromEntries(new FormData(event.currentTarget).entries())
     try {
-      await apiRequest<User>('/profile', token, { method: 'PATCH', body: JSON.stringify(data) })
+      await apiRequest<User>('/user/profile', token, { method: 'PATCH', body: JSON.stringify(data) })
       await queryClient.invalidateQueries({ queryKey: ['account-profile', token] })
       setNotice('Your profile has been updated.')
     } catch (error) {
@@ -671,7 +708,7 @@ function App() {
       tags: String(data.tags || '').split(',').map((tag) => tag.trim()).filter(Boolean),
     }
     try {
-      await apiRequest<Product>('/admin/products', token, { method: 'POST', body: JSON.stringify(body) })
+      await apiRequest<Product>('/products', token, { method: 'POST', body: JSON.stringify(body) })
       form.reset()
       await queryClient.invalidateQueries({ queryKey: ['store-products'] })
       setNotice('Your new product is live in the collection.')
@@ -687,13 +724,14 @@ function App() {
       return
     }
     try {
-      const result = await apiRequest<{ message: string; order: Order }>('/checkout', token, {
+      const result = await apiRequest<{ message: string; order: Order }>('/payments/checkout', token, {
         method: 'POST',
         body: JSON.stringify({ addressId: selectedAddress }),
       })
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['account-cart', token] }),
         queryClient.invalidateQueries({ queryKey: ['account-orders', token] }),
+        queryClient.invalidateQueries({ queryKey: ['recommend-history', token] }),
         queryClient.invalidateQueries({ queryKey: ['store-products'] }),
       ])
       setNotice(`${result.message}. Order ${result.order.orderNumber} created.`)
@@ -943,7 +981,9 @@ function App() {
               ? <div className="error-state"><p>The collection is taking a moment.</p><span>Start the backend server and refresh to load products.</span><button type="button" onClick={() => void productsQuery.refetch()}>Try again</button></div>
               : productsQuery.isLoading
                 ? <div className="loading-state"><LoaderCircle className="spin" size={23} /> Finding the good stuff...</div>
-                : productGrid(products.slice(0, 3))}
+                : productGrid((historyRecommendationsQuery.data?.data?.length
+                  ? historyRecommendationsQuery.data.data
+                  : products).slice(0, 3))}
           </section>
           <section className="closing-banner"><div className="closing-star">✳</div><p>MAKE ROOM FOR</p><h2>The things that<br /><em>make your day.</em></h2><button type="button" onClick={() => navigate('products')}>Shop the edit <ArrowRight size={16} /></button></section>
         </>
@@ -1007,6 +1047,14 @@ function App() {
                 <div className="detail-reassurance"><span><PackageCheck size={15} /> Considered quality</span><span><Sparkles size={14} /> A little joy, daily</span></div>
               </div>
             </article>
+          )}
+          {selectedProduct && relatedProducts.length > 0 && (
+            <section className="home-featured detail-related-products">
+              <div className="section-heading">
+                <div><p className="eyebrow">YOU MAY ALSO LIKE</p><h2>Good matches for <em>this find.</em></h2></div>
+              </div>
+              {productGrid(relatedProducts)}
+            </section>
           )}
         </section>
       )}

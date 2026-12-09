@@ -31,5 +31,8 @@
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.73.0",
     "vite": "^4.5.14"
+  },
+  "volta":{
+    "node": "22.16.0"
   }
 }

@@ -4,6 +4,12 @@ const express = require('express');
 const cors = require('cors');
 const chatRoutes = require('./routes/chat.routes');
 const storeRoutes = require('./routes/store.routes');
+const recommandRoutes = require('./routes/recommand.routes');
+const productsRoutes = require('./routes/products.routes');
+const ordersRoutes = require('./routes/orders.routes');
+const paymentsRoutes = require('./routes/payments.routes');
+const userRoutes = require('./routes/user.routes');
+const categoriesRoutes = require('./routes/categories.routes');
 const { connectDatabase } = require('./config/database');
 
 const app = express();
@@ -17,6 +23,14 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/chat', chatRoutes);
+app.use('/api/recommendations', recommandRoutes);
+app.use('/api/recommendation', recommandRoutes);
+app.use('/api/recommand', recommandRoutes);
+app.use('/api/products', productsRoutes);
+app.use('/api/orders', ordersRoutes);
+app.use('/api/payments', paymentsRoutes);
+app.use('/api/user', userRoutes);
+app.use('/api/categories', categoriesRoutes);
 app.use('/api', storeRoutes);
 
 app.use((req, res) => {

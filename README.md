@@ -18,12 +18,15 @@ when signed in, help with the current user's account.
 - Demo checkout and order history
 - Chat assistant with product/account tools and saved conversations
 - New chat clears the previous saved chat; resuming continues the selected chat
+- Semantic search, product-related recommendations, and order-history recommendations
+- Session-aware home recommendations based on the signed-in user's recent orders
 
 ## Requirements
 
 - Node.js and npm
 - MongoDB running locally, or a MongoDB connection string
 - A Groq API key to use the chatbot
+- A Google API key to generate embeddings and recommendations
 
 ## Setup
 
@@ -45,6 +48,7 @@ PORT=3000
 CLIENT_URL=http://localhost:5173
 AUTH_TOKEN_SECRET=replace-with-a-long-random-secret
 GROQ_API_KEY=your-groq-api-key
+GOOGLE_API_KEY=your-google-api-key
 ```
 
 Keep `.env` private and never commit API keys or other secrets.

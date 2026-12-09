@@ -8,6 +8,7 @@ const Order = require('./models/order.model');
 const Product = require('./models/product.model');
 const Refund = require('./models/refund.model');
 const User = require('./models/user.model');
+const { createProductEmbedding } = require('./services/embedding.service');
 
 const categoryData = [
 	{ name: 'Electronics', slug: 'electronics', description: 'Useful everyday tech for work, travel, and downtime.' },
@@ -18,7 +19,7 @@ const categoryData = [
 	{ name: 'Outdoors', slug: 'outdoors', description: 'Handy companions for picnics, walks, and weekends away.' },
 ];
 
-const productData = [
+const baseProductData = [
 	{ slug: 'wireless-headphones', name: 'Wireless Headphones', category: 'electronics', price: 79.99, stock: 25, description: 'Comfortable over-ear headphones with warm sound for commutes, study, and slow evenings.', tags: ['wireless', 'audio', 'commute', 'study'] },
 	{ slug: 'usb-c-charger', name: 'USB-C Charger', category: 'electronics', price: 24.5, stock: 40, description: 'A compact 30W charger for topping up a phone or tablet at home or on the go.', tags: ['charging', 'travel', 'phone', 'everyday'] },
 	{ slug: 'desk-lamp', name: 'Desk Lamp', category: 'electronics', price: 42, stock: 7, description: 'Warm, focused light for reading, late-night study, and calm desk setups.', tags: ['reading', 'warm light', 'study', 'handmade'] },
@@ -46,6 +47,32 @@ const productData = [
 	{ slug: 'packable-picnic-blanket', name: 'Packable Picnic Blanket', category: 'outdoors', price: 49, stock: 9, description: 'A lightweight blanket that folds into its own carry handle for park days.', tags: ['picnic', 'park', 'weekend', 'travel'] },
 	{ slug: 'canvas-market-tote', name: 'Canvas Market Tote', category: 'outdoors', price: 20, stock: 34, description: 'A roomy canvas tote for farmers market finds, library books, and day trips.', tags: ['tote', 'market', 'books', 'everyday'] },
 ];
+
+const catalogTemplates = {
+	electronics: ['Smart Hub', 'HD Monitor', 'Wireless Mouse', 'Mechanical Keyboard', 'Webcam', 'Tablet Stand', 'USB Hub', 'Power Bank', 'Bluetooth Adapter', 'Smart Plug', 'Fitness Watch', 'Digital Thermometer', 'Cable Organizer'],
+	'home-living': ['Table Vase', 'Wool Rug', 'Wall Clock', 'Floor Cushion', 'Indoor Planter', 'Bedside Table', 'Cotton Curtains', 'Laundry Hamper', 'Scent Diffuser', 'Picture Frames', 'Door Mat', 'Bedside Shelf'],
+	kitchen: ['Electric Kettle', 'Food Storage Set', 'Kitchen Scale', 'Spice Rack', 'Nonstick Fry Pan', 'Wine Glasses', 'Mixing Bowls', 'Silicone Spatula', 'Herb Keeper', 'Coffee Grinder', 'Bread Box', 'Ice Tray', 'Jar Labels'],
+	workspace: ['Monitor Riser', 'Document Tray', 'Cable Clips', 'Desk Organizer', 'Task Notebook', 'Screen Cleaner', 'Ergonomic Wrist Rest', 'Book Stand', 'Sticky Notes Set', 'Desk Fan', 'Index Cards', 'Planner Calendar'],
+	wellness: ['Resistance Band', 'Massage Roller', 'Meditation Cushion', 'Sleep Mask', 'Aromatherapy Roller', 'Fitness Towel', 'Foam Roller', 'Balance Cushion', 'Water Tracker', 'Breathing Timer', 'Posture Band', 'Recovery Ball'],
+	outdoors: ['Hiking Socks', 'Compact Daypack', 'Trail Flask', 'Sunglasses', 'Sun Hat', 'Camp Lantern', 'Rain Poncho', 'Travel Organizer', 'Beach Towel', 'Walking Poles', 'Picnic Cooler', 'Mosquito Pouch'],
+};
+
+const generatedProductData = Object.entries(catalogTemplates).flatMap(([category, names]) =>
+	names.map((name, index) => {
+		const slug = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-pro`;
+		return {
+			slug,
+			name,
+			category,
+			price: Math.round((18 + index * 3.75 + names.length * 0.5) * 100) / 100,
+			stock: 8 + ((index * 7) % 38),
+			description: `${name} selected for practical ${category.replace('-', ' ')} use, everyday convenience, and reliable quality.`,
+			tags: [category, name.toLowerCase(), 'everyday', index % 2 === 0 ? 'essential' : 'compact'],
+		};
+	})
+);
+
+const productData = [...baseProductData, ...generatedProductData];
 
 async function upsertBySlug(Model, slug, document) {
 	return Model.findOneAndUpdate({ slug }, { $set: document }, {
@@ -82,13 +109,18 @@ async function seed() {
 	}
 
 	const products = {};
-	for (const entry of productData) {
+	for (let index = 0; index < productData.length; index += 1) {
+		const entry = productData[index];
 		const { category, ...product } = entry;
+		const categoryDocument = categories[category];
+		const embedding = await createProductEmbedding(product, categoryDocument.name);
 		products[entry.slug] = await upsertBySlug(Product, entry.slug, {
 			...product,
-			category: categories[category]._id,
+			category: categoryDocument._id,
 			imageUrl: '',
+			embedding,
 		});
+		await new Promise((resolve) => setTimeout(resolve, 650));
 	}
 
 	const orderData = [

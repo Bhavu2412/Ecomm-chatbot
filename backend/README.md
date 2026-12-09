@@ -1,75 +1,108 @@
-# Dummy e-commerce backend
+# Goodfolk backend
+
+## Overview
+
+The backend provides the MongoDB catalog, authenticated demo store, streamed
+chatbot, chat-session history, and semantic product recommendations.
 
 ## Setup
 
-Install dependencies and make sure MongoDB is running. The default database is
-`mongodb://127.0.0.1:27017/dummy_ecommerce`; set `MONGO_URI` to use another
-MongoDB instance.
-
-Seed six sample categories, 26 products, the admin profile, a three-item cart,
-a five-product wishlist, ten demo orders, and five pending demo refund requests:
+Install dependencies and make sure MongoDB is running:
 
 ```sh
+npm install
+cp .env.example .env
 npm run seed
+npm start
 ```
 
-By default, the seeded account is:
+The default database is `mongodb://127.0.0.1:27017/dummy_ecommerce`. The seed
+creates 100 embedded products across 6 categories plus the demo account, cart,
+wishlist, addresses, orders, and refund records.
+
+Configure `backend/.env`:
+
+```env
+MONGO_URI=mongodb://127.0.0.1:27017/dummy_ecommerce
+PORT=3000
+CLIENT_URL=http://localhost:5173
+AUTH_TOKEN_SECRET=replace-with-a-long-random-secret
+GROQ_API_KEY=your-groq-api-key
+GOOGLE_API_KEY=your-google-api-key
+```
+
+Node.js 20 or newer is required for the Google embedding SDK.
+
+Demo account:
 
 - Username: `admin`
 - Password: `admin@123`
-- Name: `Admin`
-- Email: `patelbhavya2412@gmail.com`
 
-Set `ADMIN_EMAIL` or `ADMIN_PASSWORD` before seeding to override those defaults.
-Passwords are stored as bcrypt hashes.
-Sessions use signed bearer tokens. Set `AUTH_TOKEN_SECRET` to a private random
-value outside local demo use; the built-in secret is for local development only.
-The seed is repeatable and refreshes the demo admin's sample cart, wishlist,
-address, orders, and refund records.
+## Chatbot
 
-Copy `.env.example` to `.env` and set a new `GROQ_API_KEY` there to enable chat.
-Never commit `.env` or reuse a key that has been exposed. The chatbot can search
-products, read live product details, and—when signed in—read/update the current
-user's cart and wishlist, review that user's demo orders, and create products
-for an admin. When explicitly requested, it can also look up that user's own
-profile details or saved addresses, and can read their demo refund records. It
-cannot issue real charges or refunds; order and refund records are explicitly
-simulated. Product and account data are obtained from the database, and account
-tool access is scoped to the authenticated user.
-Chat requests use the same signed bearer token as the rest of the account API.
-The backend validates the token on each request and supplies only that user's
-cart, wishlist, recent demo orders, and refund requests as private assistant
-context; it does not send a global product catalog to the model. Public product questions use
-targeted product search tools, while personal account questions require sign-in.
-Signing out invalidates that token and the frontend clears the conversation so
-it cannot be carried into another account session.
-Signed-in chat history is stored separately in the `chatsessions` collection.
-Opening the assistant asks whether to resume one of the user's saved sessions
-or start a new one. Starting a new session deletes that user's previous chat
-sessions; resuming a session keeps its conversation. Session list, create, and
-read endpoints are under `/api/chat/sessions` and are scoped to the
-bearer-token owner. Guest chats are not persisted.
+`POST /api/chat` streams an assistant response with Server-Sent Events. The
+chatbot can:
 
-Start the API with `npm start`. Available endpoints:
+- Search live MongoDB products and return current prices and stock.
+- Read the active user's cart, wishlist, order history, profile, addresses,
+  and demo refund records.
+- Use account tools only when the caller supplies a valid bearer token.
+- Create or update store data for an authenticated admin.
+- Explain checkout and refund status without performing real transactions.
 
-- `GET /api/health`
-- `POST /api/auth/login` with `{ "username": "admin", "password": "admin@123" }`
-- `POST /api/auth/logout`
-- `GET /api/categories`
-- `GET /api/products`
-- `POST /api/admin/products` (admin only; accepts optional `tags` array)
-- `GET/PATCH /api/profile`
-- `GET/PUT /api/cart`
-- `GET /api/wishlist`, `PUT/DELETE /api/wishlist/:productId`
-- `GET/POST /api/addresses`, `DELETE /api/addresses/:addressId`
-- `GET /api/orders`
-- `GET /api/refunds` (authenticated user's demo refund records)
-- `GET/POST /api/chat/sessions` and `GET /api/chat/sessions/:sessionId` (signed-in user's chat sessions)
-- `POST /api/checkout` with a saved `addressId` (simulated payment only)
+Chat history is stored in the `chatsessions` collection. Guest conversations
+are not persisted. Signed-in users can start or resume their own chat sessions:
 
-Authenticated endpoints require `Authorization: Bearer <token>` from login.
-Only the seeded admin account is available in this demo. Logout invalidates the
-current account's active tokens. The floating storefront assistant uses
-`POST /api/chat`, streams responses, and reads current product prices and stock from MongoDB. Configure `GROQ_API_KEY` in
-`backend/.env` to enable it; without the key, the endpoint responds with a setup
-error.
+- `POST /api/chat/sessions`
+- `GET /api/chat/sessions`
+- `GET /api/chat/sessions/:sessionId`
+- `DELETE /api/chat/sessions/:sessionId`
+
+Starting a new chat creates a clean session for the active account. Resuming a
+session restores its messages. Session operations are scoped to the bearer-token
+owner, so one user's session data cannot be accessed by another user.
+
+## Embeddings and recommendations
+
+Every product stores an embedding generated from its name, description,
+category, and tags. The same embedding dimensions are used for queries and
+catalog entries. Public API responses omit the internal `embedding` field.
+
+Three recommendation modes are available:
+
+- `GET /api/recommendations/history?k=6`: averages embeddings from the active
+  user's recent orders, excludes already-ordered products, and ranks unrelated
+  catalog products for the home page.
+- `POST /api/recommendations/search`: converts a free-text search into a query
+  embedding and ranks products by cosine similarity.
+- `POST /api/recommendations/product`: ranks products similar to the selected
+  product using name, description, category, and tags.
+
+The history route requires authentication. Recommendations follow the active
+session: after login or checkout, the frontend invalidates cached history
+recommendations and fetches them again with the current user's token.
+
+## API routes
+
+| Resource | Routes |
+| --- | --- |
+| Health | `GET /api/health` |
+| Products | `GET /api/products`, `POST /api/products` |
+| Categories | `GET /api/categories` |
+| Orders | `GET /api/orders`, `GET /api/orders/refunds` |
+| Payments | `POST /api/payments/checkout` |
+| User | `POST /api/user/login`, `POST /api/user/logout`, `GET/PATCH /api/user/profile` |
+| Cart | `GET/PUT /api/user/cart` |
+| Wishlist | `GET /api/user/wishlist`, `PUT/DELETE /api/user/wishlist/:productId` |
+| Addresses | `GET/POST /api/user/addresses`, `DELETE /api/user/addresses/:addressId` |
+| Chat | `POST /api/chat`, `/api/chat/sessions*` |
+| Recommendations | `/api/recommendations/history`, `/search`, `/product` |
+
+Legacy `/api/auth`, `/api/profile`, `/api/cart`, `/api/wishlist`, `/api/addresses`,
+`/api/orders`, `/api/refunds`, `/api/checkout`, and `/api/recommand` routes remain
+available for compatibility, while new clients should use the resource routes
+above.
+
+Authenticated endpoints require `Authorization: Bearer <token>`.
+`AUTH_TOKEN_SECRET` should be changed outside local development. Payments and
+refund requests are simulated demo operations.
