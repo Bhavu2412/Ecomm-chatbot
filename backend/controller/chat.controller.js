@@ -1,20 +1,19 @@
-const Groq = require('groq-sdk');
 const mongoose = require('mongoose');
 const ChatSession = require('../models/chat-session.model');
-const Order = require('../models/order.model');
-const Refund = require('../models/refund.model');
-const User = require('../models/user.model');
 const { definitions: storeTools, executeTool } = require('./chat.tools');
 const { calculator } = require('../utils');
+const { getClient } = require('../services/groq.service');
 
 const baseSystemMessage = `You are Goodfolk's friendly e-commerce assistant. Answer clearly and concisely in 2-3 sentences.
 Format every response as a valid HTML fragment, not Markdown and not a full HTML document. Use semantic tags such as <p>, <strong>, <em>, <ul>, <ol>, and <li> for readable formatting. When structured comparisons or multiple fields are clearer as a table, use only <table><thead><tr><th>...</th></tr></thead><tbody><tr><td>...</td></tr></tbody></table>. Do not use inline styles, div-based table markup, colspan, rowspan, or extra table attributes. Do not include scripts, styles, or event-handler attributes.
-Use live tools for product, cart, wishlist, order/payment, and refund questions; never invent prices, stock, account details, or order records.
+Use live tools for product, cart, wishlist, order/payment, refund, profile, and address questions; never invent prices, stock, account details, or order records.
+For current external information, such as market prices or product comparisons, use the web_search tool. For Goodfolk product prices and stock, use the product tools. Do not invent current facts, product comparisons, or product features.
 Only make changes when the user explicitly asks for that specific change. Account data tools require sign-in, and product creation requires an admin.
 Payments are simulated only; no real charge, refund, or financial transaction is made. Never claim that a real payment or refund was processed.
-All supplied account context belongs only to the authenticated user for this request. Do not describe it as store-wide information, compare it with other users, or infer other users' data.
+Account data retrieved by tools belongs only to the authenticated user. Do not describe it as store-wide information, compare it with other users, or infer other users' data.
 If there is no authenticated user context, do not claim to know the shopper's account data; explain that they need to sign in for personal account questions.
 For optional-filter tools, omit unused parameters and never send null. Use an empty arguments object {} when the user asks for all products, all orders, or all refunds. When asked for an order/refund count, use the returned count field. When asked for a total or combined amount, use the returned totalAmount field rather than adding values yourself.
+For personal account questions, call only the relevant account tool and summarize only the fields needed to answer. Never disclose another user's data or dump full records unless explicitly requested.
 For catalog questions, use the product tools to fetch only the requested matching products; do not make broad claims about the store based on account data. For a request such as "show me all products" or "list the products", call list_products with an empty arguments object: {}. Do not send null values for optional tool parameters.`;
 
 const calculatorTool = {
@@ -36,21 +35,12 @@ const calculatorTool = {
 
 const tools = [calculatorTool, ...storeTools];
 
-function getClient() {
-	if (!process.env.GROQ_API_KEY) {
-		const error = new Error('Chat service is not configured');
-		error.status = 503;
-		throw error;
-	}
-
-	return new Groq({ apiKey: process.env.GROQ_API_KEY });
-}
-
 async function summarizeConversation(existingSummary, messages) {
 	if (!messages.length) return existingSummary;
 
-	const transcript = messages
+	const transcript = messages.slice(-8)
 		.map((message) => `${message.role === 'assistant' ? 'Assistant' : 'User'}: ${message.content}`)
+		.map((message) => message.slice(0, 1200))
 		.join('\n');
 
 	try {
@@ -86,10 +76,8 @@ async function compactChatSession(chatSession) {
 	const recentMessages = chatSession.messages.slice(-recentMessageLimit);
 	const summary = await summarizeConversation(chatSession.summary, olderMessages);
 
-	if (summary) {
-		chatSession.summary = summary;
-		chatSession.messages = recentMessages;
-	}
+	if (summary) chatSession.summary = summary;
+	chatSession.messages = recentMessages;
 }
 
 function parseConversation(body) {
@@ -116,6 +104,14 @@ function parseConversation(body) {
 	}
 
 	return history;
+}
+
+function limitConversation(messages) {
+	const recentMessages = messages.slice(-8);
+	return recentMessages.map((entry, index) => ({
+		...entry,
+		content: entry.content.slice(0, index === recentMessages.length - 1 ? 2000 : 1200),
+	}));
 }
 
 async function handleRound(res, messages) {
@@ -150,80 +146,6 @@ async function handleRound(res, messages) {
 	return { content, toolCalls: calls.filter(Boolean) };
 }
 
-async function getPersonalContext(user) {
-	if (!user) {
-		return 'No authenticated account is associated with this chat request.';
-	}
-
-	const [account, orders, refunds] = await Promise.all([
-		User.findById(user._id)
-			.select('username name role cart wishlist')
-			.populate('cart.product', 'name price stock')
-			.populate('wishlist', 'name price stock')
-			.lean(),
-		Order.find({ user: user._id })
-			.populate('items.product', 'name')
-			.select('orderNumber items totalAmount status paymentMethod paymentStatus createdAt')
-			.sort({ createdAt: -1 })
-			.limit(5)
-			.lean(),
-		Refund.find({ user: user._id })
-			.populate('order', 'orderNumber')
-			.select('refundNumber amount reason status demoOnly createdAt order')
-			.sort({ createdAt: -1 })
-			.limit(5)
-			.lean(),
-	]);
-
-	if (!account) {
-		const error = new Error('The signed-in account is no longer available.');
-		error.status = 401;
-		throw error;
-	}
-
-	return JSON.stringify({
-		account: {
-			username: account.username,
-			name: account.name,
-			role: account.role,
-		},
-		cart: (account.cart || []).filter((item) => item.product).map((item) => ({
-			productId: item.product._id,
-			name: item.product.name,
-			quantity: item.quantity,
-			unitPrice: item.product.price,
-			stock: item.product.stock,
-		})),
-		wishlist: (account.wishlist || []).filter(Boolean).map((product) => ({
-			productId: product._id,
-			name: product.name,
-			price: product.price,
-			stock: product.stock,
-		})),
-		recentOrders: orders.map((order) => ({
-			orderNumber: order.orderNumber,
-			status: order.status,
-			totalAmount: order.totalAmount,
-			paymentMethod: order.paymentMethod,
-			paymentStatus: order.paymentStatus,
-			createdAt: order.createdAt,
-			items: order.items.map((item) => ({
-				name: item.product?.name || 'Removed product',
-				quantity: item.quantity,
-			})),
-		})),
-		recentRefunds: refunds.map((refund) => ({
-			refundNumber: refund.refundNumber,
-			orderNumber: refund.order?.orderNumber || null,
-			amount: refund.amount,
-			reason: refund.reason,
-			status: refund.status,
-			demoOnly: refund.demoOnly,
-		})),
-		demoPaymentsOnly: true,
-	}, null, 2);
-}
-
 async function sendMessage(req, res, next) {
 	const { message, sessionId } = req.body || {};
 	if (typeof message !== 'string' || !message.trim() || message.length > 2000) {
@@ -252,15 +174,14 @@ async function sendMessage(req, res, next) {
 			}
 		}
 
-		const personalContext = await getPersonalContext(req.user);
 		const conversationSummary = chatSession?.summary
 			? `\n\nPrevious conversation summary:\n${chatSession.summary}`
 			: '';
 		const system = {
 			role: 'system',
-			content: `${baseSystemMessage}${conversationSummary}\n\nAuthenticated user's private context (do not reveal unless relevant to their question):\n${personalContext}`,
+			content: `${baseSystemMessage}${conversationSummary}\n\nAccount access: ${req.user ? 'The user is authenticated. Retrieve private account details only through account tools when relevant.' : 'No authenticated account is associated with this chat request.'}`,
 		};
-		const messages = [system, ...conversation];
+		const messages = [system, ...limitConversation(conversation)];
 		res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
 		res.setHeader('Cache-Control', 'no-cache, no-transform');
 		res.setHeader('X-Accel-Buffering', 'no');

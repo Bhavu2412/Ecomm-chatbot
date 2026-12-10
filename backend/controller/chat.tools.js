@@ -4,9 +4,8 @@ const Order = require('../models/order.model');
 const Product = require('../models/product.model');
 const Refund = require('../models/refund.model');
 const User = require('../models/user.model');
-
+const { getClient } = require('../services/groq.service');
 const objectIdIsValid = (value) => typeof value === 'string' && mongoose.Types.ObjectId.isValid(value);
-
 function requireUser(user) {
 	if (!user) throw new Error('Sign in to manage your account data.');
 	return user;
@@ -259,6 +258,16 @@ async function createProduct(input, user) {
 	return product.populate('category', 'name slug');
 }
 
+async function webSearch(query){
+	console.log("Performing web search for query:", query);
+	const chatCompletion = await getClient().chat.completions.create({
+    model: "openai/gpt-oss-120b", // Must be openai/gpt-oss-20b or openai/gpt-oss-120b
+    messages: [{ role: "user", content: query }],
+    tools: [{ type: "browser_search" }],
+  });
+  console.log("Web search result:", chatCompletion.choices[0].message.content);
+  return chatCompletion.choices[0].message.content;
+}
 const definitions = [
 	{
 		type: 'function',
@@ -374,6 +383,20 @@ const definitions = [
 			},
 		},
 	},
+	{
+		type: 'function',
+		function: {
+			name: 'web_search',
+			description: 'Search the web for current external information, such as market prices or product comparisons.',
+			parameters: {
+				type: 'object',
+				properties: {
+					query: { type: 'string', description: 'The search query to look up on the web.' },
+				},
+				required: ['query'],
+			},
+		},
+	},
 ];
 
 const handlers = {
@@ -385,7 +408,8 @@ const handlers = {
 	list_refunds: (input, user) => listRefunds(input, user),
 	get_account_details: (input, user) => getAccountDetails(input, user),
 	create_product: (input, user) => createProduct(input, user),
-};
+	web_search: ({ query }) => webSearch(query),
+}
 
 async function executeTool(name, input, user) {
 	const handler = handlers[name];
