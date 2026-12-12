@@ -9,6 +9,7 @@ const Product = require('./models/product.model');
 const Refund = require('./models/refund.model');
 const User = require('./models/user.model');
 const { createProductEmbedding } = require('./services/embedding.service');
+const { upsertProductVector } = require('./services/qdrant.service');
 
 const categoryData = [
 	{ name: 'Electronics', slug: 'electronics', description: 'Useful everyday tech for work, travel, and downtime.' },
@@ -118,8 +119,8 @@ async function seed() {
 			...product,
 			category: categoryDocument._id,
 			imageUrl: '',
-			embedding,
 		});
+		await upsertProductVector(products[entry.slug], embedding, categoryDocument.name);
 		await new Promise((resolve) => setTimeout(resolve, 650));
 	}
 

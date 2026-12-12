@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const Category = require('../models/category.model');
 const Order = require('../models/order.model');
 const Product = require('../models/product.model');
+const { createProductEmbedding } = require('../services/embedding.service');
+const { upsertProductVector } = require('../services/qdrant.service');
 const Refund = require('../models/refund.model');
 const User = require('../models/user.model');
 const { getClient } = require('../services/groq.service');
@@ -246,7 +248,7 @@ async function createProduct(input, user) {
 	let suffix = 2;
 	while (await Product.exists({ slug })) slug = `${baseSlug}-${suffix++}`;
 
-	const product = await Product.create({
+	const productFields = {
 		name: name.trim(),
 		slug,
 		description: description.trim(),
@@ -254,7 +256,12 @@ async function createProduct(input, user) {
 		stock,
 		category: category._id,
 		tags: [...new Set(tags.map((tag) => tag.trim().toLowerCase()))],
+	};
+	const embedding = await createProductEmbedding(productFields, category.name);
+	const product = await Product.create({
+		...productFields,
 	});
+	await upsertProductVector(product, embedding, category.name);
 	return product.populate('category', 'name slug');
 }
 

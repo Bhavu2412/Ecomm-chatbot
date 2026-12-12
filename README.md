@@ -30,6 +30,33 @@ when signed in, help with the current user's account.
 
 ## Setup
 
+### Run with Docker Compose
+
+Docker Compose starts the frontend, backend, MongoDB, and Qdrant with persistent
+database/vector storage:
+
+```sh
+cp backend/.env.example .env
+```
+
+Set `GOOGLE_API_KEY` in `.env` to enable product embedding and recommendations.
+Set `GROQ_API_KEY` to enable chat. Then start the app:
+
+```sh
+docker compose up --build
+```
+
+Open `http://localhost:5173`. To index the demo catalog in Qdrant, run this
+once in another terminal:
+
+```sh
+docker compose run --rm seed
+```
+
+The seed command refreshes demo products and account/order data. Stop the app
+with `docker compose down`; add `-v` to also delete the MongoDB and Qdrant
+volumes.
+
 ### 1. Configure the backend
 
 ```sh

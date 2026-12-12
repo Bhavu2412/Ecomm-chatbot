@@ -1,6 +1,7 @@
 const { GoogleGenAI } = require('@google/genai');
 
 let ai;
+const embeddingDimensions = 1536;
 
 function getClient() {
 	if (!process.env.GOOGLE_API_KEY) {
@@ -22,7 +23,7 @@ async function createEmbedding(text, taskType = 'RETRIEVAL_DOCUMENT') {
 			const response = await getClient().models.embedContent({
 				model: 'gemini-embedding-2',
 				contents: text.trim(),
-				config: { taskType },
+				config: { taskType, outputDimensionality: embeddingDimensions },
 			});
 
 			const values = response.embeddings?.[0]?.values;
@@ -63,7 +64,7 @@ async function createEmbeddings(texts) {
 	const response = await getClient().models.embedContent({
 		model: 'gemini-embedding-2',
 		contents: cleanedTexts,
-		config: { taskType: 'RETRIEVAL_DOCUMENT' },
+		config: { taskType: 'RETRIEVAL_DOCUMENT', outputDimensionality: embeddingDimensions },
 	});
 
 	if (!Array.isArray(response.embeddings) || response.embeddings.length !== cleanedTexts.length) {

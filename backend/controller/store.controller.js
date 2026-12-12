@@ -7,6 +7,7 @@ const Refund = require('../models/refund.model');
 const User = require('../models/user.model');
 const { issueToken } = require('../middleware/auth.middleware');
 const { createProductEmbedding } = require('../services/embedding.service');
+const { upsertProductVector } = require('../services/qdrant.service');
 
 function slugify(value) {
 	return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -22,7 +23,7 @@ async function listCategories(_req, res, next) {
 
 async function listProducts(_req, res, next) {
 	try {
-		const products = await Product.find({}, '-embedding')
+		const products = await Product.find()
 			.populate('category', 'name slug')
 			.sort({ createdAt: -1 });
 		res.json(products);
@@ -63,8 +64,9 @@ async function createProduct(req, res, next) {
 			imageUrl: typeof imageUrl === 'string' ? imageUrl.trim() : '',
 		};
 		const embedding = await createProductEmbedding(productFields, category.name);
-		const product = await Product.create({ ...productFields, embedding });
-		const createdProduct = await Product.findById(product._id, '-embedding')
+		const product = await Product.create({ ...productFields });
+		await upsertProductVector(product, embedding, category.name);
+		const createdProduct = await Product.findById(product._id)
 			.populate('category', 'name slug');
 		res.status(201).json(createdProduct);
 	} catch (error) {
@@ -123,7 +125,7 @@ async function updateProfile(req, res, next) {
 
 async function getCart(req, res, next) {
 	try {
-		const user = await User.findById(req.user._id).populate('cart.product', '-embedding');
+		const user = await User.findById(req.user._id).populate('cart.product');
 		res.json(user.cart.filter((item) => item.product));
 	} catch (error) {
 		next(error);
@@ -151,7 +153,7 @@ async function setCartItem(req, res, next) {
 		}
 
 		await user.save();
-		const updated = await User.findById(user._id).populate('cart.product', '-embedding');
+		const updated = await User.findById(user._id).populate('cart.product');
 		res.json(updated.cart.filter((item) => item.product));
 	} catch (error) {
 		next(error);
@@ -160,7 +162,7 @@ async function setCartItem(req, res, next) {
 
 async function getWishlist(req, res, next) {
 	try {
-		const user = await User.findById(req.user._id).populate('wishlist', '-embedding');
+		const user = await User.findById(req.user._id).populate('wishlist');
 		res.json(user.wishlist);
 	} catch (error) {
 		next(error);
@@ -175,7 +177,7 @@ async function addToWishlist(req, res, next) {
 		const product = await Product.findById(req.params.productId);
 		if (!product) return res.status(404).json({ error: 'Product not found' });
 		await User.updateOne({ _id: req.user._id }, { $addToSet: { wishlist: product._id } });
-		const user = await User.findById(req.user._id).populate('wishlist', '-embedding');
+		const user = await User.findById(req.user._id).populate('wishlist');
 		res.json(user.wishlist);
 	} catch (error) {
 		next(error);
@@ -188,7 +190,7 @@ async function removeFromWishlist(req, res, next) {
 			return res.status(400).json({ error: 'Invalid product ID' });
 		}
 		await User.updateOne({ _id: req.user._id }, { $pull: { wishlist: req.params.productId } });
-		const user = await User.findById(req.user._id).populate('wishlist', '-embedding');
+		const user = await User.findById(req.user._id).populate('wishlist');
 		res.json(user.wishlist);
 	} catch (error) {
 		next(error);

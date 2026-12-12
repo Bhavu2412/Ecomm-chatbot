@@ -29,9 +29,15 @@ CLIENT_URL=http://localhost:5173
 AUTH_TOKEN_SECRET=replace-with-a-long-random-secret
 GROQ_API_KEY=your-groq-api-key
 GOOGLE_API_KEY=your-google-api-key
+QDRANT_URL=http://localhost:6333
+QDRANT_API_KEY=
+QDRANT_COLLECTION=products
 ```
 
 Node.js 20 or newer is required for the Google embedding SDK.
+Qdrant must be running with a `products` collection configured for 1,536
+Cosine-distance dimensions; the application creates this collection if it does
+not exist. Run `npm run seed` to populate or refresh catalog vectors in Qdrant.
 
 Demo account:
 
@@ -64,19 +70,20 @@ owner, so one user's session data cannot be accessed by another user.
 
 ## Embeddings and recommendations
 
-Every product stores an embedding generated from its name, description,
-category, and tags. The same embedding dimensions are used for queries and
-catalog entries. Public API responses omit the internal `embedding` field.
+Product vectors generated from their name, description, category, and tags are
+stored in Qdrant. MongoDB stores catalog and order data; recommendation ranking
+and purchase-history vectors are handled by Qdrant. Recommendation endpoints
+return up to three products by default.
 
 Three recommendation modes are available:
 
-- `GET /api/recommendations/history?k=6`: averages embeddings from the active
-  user's recent orders, excludes already-ordered products, and ranks unrelated
-  catalog products for the home page.
-- `POST /api/recommendations/search`: converts a free-text search into a query
-  embedding and ranks products by cosine similarity.
-- `POST /api/recommendations/product`: ranks products similar to the selected
-  product using name, description, category, and tags.
+- `GET /api/recommendations/history?k=6`: averages Qdrant vectors from the
+  active user's recent orders, excludes already-ordered products, and retrieves
+  recommendations from Qdrant.
+- `POST /api/recommendations/search`: converts free text into a query vector and
+  retrieves ranked products from Qdrant.
+- `POST /api/recommendations/product`: retrieves Qdrant vectors similar to the
+  selected product's name, description, category, and tags.
 
 The history route requires authentication. Recommendations follow the active
 session: after login or checkout, the frontend invalidates cached history
