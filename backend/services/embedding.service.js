@@ -61,22 +61,30 @@ async function createEmbeddings(texts) {
 		throw new Error('Embedding text is required');
 	}
 
-	const response = await getClient().models.embedContent({
-		model: 'gemini-embedding-2',
-		contents: cleanedTexts,
-		config: { taskType: 'RETRIEVAL_DOCUMENT', outputDimensionality: embeddingDimensions },
-	});
+	try {
+		const response = await getClient().models.embedContent({
+			model: 'gemini-embedding-2',
+			contents: cleanedTexts,
+			config: { taskType: 'RETRIEVAL_DOCUMENT', outputDimensionality: embeddingDimensions },
+		});
 
-	if (!Array.isArray(response.embeddings) || response.embeddings.length !== cleanedTexts.length) {
-		throw new Error('Embedding provider returned an incomplete result');
+		if (Array.isArray(response.embeddings) && response.embeddings.length === cleanedTexts.length) {
+			return response.embeddings.map((embedding) => {
+				if (!Array.isArray(embedding.values) || embedding.values.length === 0) {
+					throw new Error('Embedding provider returned no values');
+				}
+				return embedding.values;
+			});
+		}
+	} catch (error) {
+		if (error.status === 429) throw error;
 	}
 
-	return response.embeddings.map((embedding) => {
-		if (!Array.isArray(embedding.values) || embedding.values.length === 0) {
-			throw new Error('Embedding provider returned no values');
-		}
-		return embedding.values;
-	});
+	const embeddings = [];
+	for (const text of cleanedTexts) {
+		embeddings.push(await createEmbedding(text, 'RETRIEVAL_DOCUMENT'));
+	}
+	return embeddings;
 }
 
 async function createQueryEmbedding(text) {

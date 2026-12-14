@@ -181,7 +181,7 @@ async function sendMessage(req, res, next) {
 			role: 'system',
 			content: `${baseSystemMessage}${conversationSummary}\n\nAccount access: ${req.user ? 'The user is authenticated. Retrieve private account details only through account tools when relevant.' : 'No authenticated account is associated with this chat request.'}`,
 		};
-		const messages = [system, ...limitConversation(conversation)];
+		const messages = [system, ...limitConverslation(conversation)];
 		res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
 		res.setHeader('Cache-Control', 'no-cache, no-transform');
 		res.setHeader('X-Accel-Buffering', 'no');

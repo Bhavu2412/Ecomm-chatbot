@@ -1,25 +1,27 @@
+const crypto = require('crypto');
 const { connectQdrant } = require('../config/database');
 
 const collectionName = process.env.QDRANT_COLLECTION || 'products';
+const policyCollectionName = process.env.QDRANT_POLICY_COLLECTION || 'policy';
 
 function toPointId(productId) {
 	const hex = String(productId).replace(/-/g, '').padEnd(32, '0');
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-async function getCollectionClient(vectorSize) {
+async function ensureCollection(name, vectorSize) {
 	const client = await connectQdrant();
 	try {
-		await client.getCollection(collectionName);
+		await client.getCollection(name);
 	} catch (error) {
 		if (error.status !== 404 && error.response?.status !== 404) throw error;
 		try {
-			await client.createCollection(collectionName, {
+			await client.createCollection(name, {
 				vectors: { size: vectorSize, distance: 'Cosine' },
 			});
 		} catch (createError) {
 			try {
-				await client.getCollection(collectionName);
+				await client.getCollection(name);
 			} catch {
 				throw createError;
 			}
@@ -28,8 +30,45 @@ async function getCollectionClient(vectorSize) {
 	return client;
 }
 
+async function recreateCollection(name, vectorSize) {
+	const client = await connectQdrant();
+	try {
+		await client.deleteCollection(name);
+	} catch (error) {
+		if (error.status !== 404 && error.response?.status !== 404) throw error;
+	}
+	await client.createCollection(name, {
+		vectors: { size: vectorSize, distance: 'Cosine' },
+	});
+	return client;
+}
+
+async function upsertCollectionPoints(name, points, vectorSize) {
+	if (!Array.isArray(points) || points.length === 0) return;
+	const client = await ensureCollection(name, vectorSize);
+	await client.upsert(name, { wait: true, points });
+}
+
+async function searchCollectionVectors(name, vector, limit = 5, filter) {
+	const client = await ensureCollection(name, vector.length);
+	const result = await client.query(name, {
+		query: vector,
+		limit,
+		filter,
+		with_payload: true,
+	});
+	return result.points || [];
+}
+
+function stablePointId(...parts) {
+	const hash = crypto.createHash('sha256')
+		.update(parts.map((part) => String(part)).join(':'))
+		.digest('hex');
+	return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
+}
+
 async function upsertProductVector(product, vector, categoryName = '') {
-	const client = await getCollectionClient(vector.length);
+	const client = await ensureCollection(collectionName, vector.length);
 	await client.upsert(collectionName, {
 		wait: true,
 		points: [{
@@ -48,7 +87,7 @@ async function upsertProductVector(product, vector, categoryName = '') {
 }
 
 async function searchProductVectors(vector, limit, excludedProductIds = []) {
-	const client = await getCollectionClient(vector.length);
+	const client = await ensureCollection(collectionName, vector.length);
 	const filter = excludedProductIds.length
 		? { must_not: [{ key: 'productId', match: { any: excludedProductIds } }] }
 		: undefined;
@@ -82,4 +121,40 @@ async function getProductVectors(productIds) {
 		.filter((vector) => Array.isArray(vector) && vector.length);
 }
 
-module.exports = { getProductVectors, searchProductVectors, upsertProductVector };
+async function upsertPolicyChunks(chunks, vectors, source) {
+	if (chunks.length !== vectors.length) {
+		throw new Error('Policy chunks and embeddings must have the same length');
+	}
+	if (!vectors.length) return;
+	const points = chunks.map((chunk, index) => ({
+		id: stablePointId(source, chunk.index),
+		vector: vectors[index],
+		payload: {
+			text: chunk.content,
+			source,
+			chunkIndex: chunk.index,
+			totalChunks: chunk.metadata.totalChunks,
+			chunkSize: chunk.metadata.chunkSize,
+			overlap: chunk.metadata.overlap,
+		},
+	}));
+	await upsertCollectionPoints(policyCollectionName, points, vectors[0].length);
+}
+
+async function searchPolicyVectors(vector, limit = 5) {
+	return searchCollectionVectors(policyCollectionName, vector, limit);
+}
+
+module.exports = {
+	ensureCollection,
+	recreateCollection,
+	upsertCollectionPoints,
+	searchCollectionVectors,
+	stablePointId,
+	getProductVectors,
+	searchProductVectors,
+	upsertProductVector,
+	upsertPolicyChunks,
+	searchPolicyVectors,
+	policyCollectionName,
+};
